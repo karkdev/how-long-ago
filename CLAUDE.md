@@ -6,7 +6,7 @@ A daily browser game. Each round shows two historical events and the player gues
 
 | File | What it does |
 |---|---|
-| `index.html` | All the screens: home, round, result, end. `game.js` shows one at a time through `data-screen` on `<body>`. |
+| `index.html` | All the screens (main menu, round, result, end) and the menu's boxes (stats, how to play, settings). `game.js` shows one at a time through `data-screen` on `<body>`. |
 | `style.css` | Look and layout. Colours and fonts are variables at the top. |
 | `game.js` | Game logic, saving, sound and the pixel-art canvas, in numbered sections. |
 | `puzzles.json` | The event pairs. **Edit this one.** |
@@ -48,8 +48,11 @@ powershell -ExecutionPolicy Bypass -File tools\sync-puzzles.ps1
 - **The day changes at the player's local midnight.**
 - **Scoring** uses the ratio between guess and answer (`scoreFor`), so 10% off costs about the same for any gap. Being about 3.3 times too high or low scores 0.
 - **Slider:** 0-100 years fills the first 40% evenly; the rest is logarithmic up to 15,000. The depth of the mole uses the same scale.
+- **The mole never stops or resurfaces during play.** Each round's ruler starts at `base`, the depth where the last one ended, and `drift()` keeps the mole digging between big digs (off for reduced motion). The ground is endless, drawn in slabs by `groundChunk()`. Only the home screen returns to the surface.
 - **A guess is saved the moment it is locked in**, so refreshing can't undo it.
-- **Unlimited** joins events from different pairs, so it never shows an upcoming daily question, but it can reveal the year of an event used later. Its text is calculated by `perspective()`.
+- **Unlimited** joins events from different pairs, so it never shows an upcoming daily question, but it can reveal the year of an event used on a later day. Today's events are left out until today's daily is finished. Its text is calculated by `perspective()`.
+- **The main menu always opens first**, even when today's daily is done. `unlimitedLock()` is the only place that decides whether Unlimited can be played (now: always). A future paywall check goes there, but real payment protection also needs a server, because players can edit browser code.
+- **Settings** (sound, scan lines, reduce motion) are saved in the same `localStorage` entry and applied by `applySettings()`. Reduce motion follows the device until the player changes it.
 - **Share text** must stay in this format: `How Long Ago? #12 — 410/500 🟩🟩🟨🟩🟥`
 - All `localStorage` access is in `load()` and `save()`, inside try/catch.
 

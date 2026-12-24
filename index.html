@@ -23,7 +23,7 @@
   </div>
   <div id="scanlines" aria-hidden="true"></div>
 
-  <button id="quit" class="icon-btn" aria-label="End unlimited run" hidden>
+  <button id="quit" class="icon-btn" aria-label="Main menu" hidden>
     <svg viewBox="0 0 9 9" aria-hidden="true"><path d="M1 1h2v1h1v1h1V2h1V1h2v2H7v1H6v1h1v1h1v2H6V7H5V6H4v1H3v1H1V6h1V5h1V4H2V3H1z"/></svg>
   </button>
   <button id="mute" class="icon-btn" aria-label="Sound" aria-pressed="true">
@@ -46,29 +46,22 @@
   </header>
 
   <main>
-    <!-- Home -->
+    <!-- Main menu -->
     <section id="home" class="screen">
       <div class="title-block">
         <h1>How Long<br>Ago?</h1>
-        <p class="subtitle">The daily dig</p>
         <p class="tagline">Two events. How many years apart?</p>
       </div>
-      <div class="home-actions">
+      <nav id="menu" aria-label="Main menu">
         <p id="message" class="message" hidden></p>
-        <button id="start" class="btn primary big" disabled>Start digging</button>
-        <div class="home-row">
-          <span id="homeDay" class="label"></span>
-          <span id="homeStreak" class="label"></span>
+        <button id="start" class="btn mode primary" disabled><span id="startLabel">Daily dig</span><small id="startNote">Loading</small></button>
+        <button id="homeUnlimited" class="btn mode" disabled><span>Unlimited</span><small id="unlimitedNote">Loading</small></button>
+        <div class="menu-row">
+          <button class="btn small" data-opens="statsBox">Stats</button>
+          <button class="btn small" data-opens="helpBox">How to play</button>
+          <button class="btn small" data-opens="settingsBox">Settings</button>
         </div>
-        <details>
-          <summary>How to play</summary>
-          <ul>
-            <li>You get 5 rounds a day. Everyone gets the same 5.</li>
-            <li>Drag the slider to guess how many years separate the two events. Zero is a real answer.</li>
-            <li>The closer you are, the more you score, up to 100 points a round. Being 10 years off matters a lot for a 20-year gap and very little for a 2,000-year one.</li>
-          </ul>
-        </details>
-      </div>
+      </nav>
     </section>
 
     <!-- A round: the question on top, the slider at the bottom -->
@@ -133,17 +126,52 @@
         <div id="endTiles" role="img"></div>
         <button id="share" class="btn primary">Share</button>
         <textarea id="shareText" readonly rows="2" aria-label="Result to copy" hidden></textarea>
-        <dl id="stats">
-          <div><dt>Played</dt><dd id="statPlayed"></dd></div>
-          <div><dt>Streak</dt><dd id="statStreak"></dd></div>
-          <div><dt>Average</dt><dd id="statAverage"></dd></div>
+        <dl class="stats">
+          <div><dt>Played</dt><dd data-stat="played"></dd></div>
+          <div><dt>Streak</dt><dd data-stat="streak"></dd></div>
+          <div><dt>Average</dt><dd data-stat="average"></dd></div>
         </dl>
-        <button id="unlimited" class="btn">Play unlimited</button>
-        <p class="label center">Next dig in <span id="countdown"></span></p>
+        <div class="end-row">
+          <button id="unlimited" class="btn">Unlimited</button>
+          <button id="toMenu" class="btn">Main menu</button>
+        </div>
+        <p class="label center">Next dig in <span class="countdown"></span></p>
         <ol id="recap"></ol>
       </div>
     </section>
   </main>
+
+  <!-- Boxes opened from the main menu -->
+  <dialog id="statsBox" class="panel" aria-labelledby="statsTitle">
+    <h2 id="statsTitle">Stats</h2>
+    <dl class="stats">
+      <div><dt>Played</dt><dd data-stat="played"></dd></div>
+      <div><dt>Streak</dt><dd data-stat="streak"></dd></div>
+      <div><dt>Average</dt><dd data-stat="average"></dd></div>
+    </dl>
+    <p class="hint">Only daily digs count. The average is out of 500.</p>
+    <form method="dialog"><button class="btn primary">Close</button></form>
+  </dialog>
+
+  <dialog id="helpBox" class="panel" aria-labelledby="helpTitle">
+    <h2 id="helpTitle">How to play</h2>
+    <ul>
+      <li>Drag the slider to guess how many years separate the two events. Zero is a real answer.</li>
+      <li>The closer you are, the more you score, up to 100 points a round. Being 10 years off matters a lot for a 20-year gap and very little for a 2,000-year one.</li>
+      <li><b>Daily dig:</b> 5 rounds a day, the same for everyone.</li>
+      <li><b>Unlimited:</b> random rounds for as long as you like.</li>
+    </ul>
+    <form method="dialog"><button class="btn primary">Close</button></form>
+  </dialog>
+
+  <dialog id="settingsBox" class="panel" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">Settings</h2>
+    <label class="setting"><span>Sound</span><input id="setSound" type="checkbox" role="switch"></label>
+    <label class="setting"><span>Retro scan lines</span><input id="setScanlines" type="checkbox" role="switch"></label>
+    <label class="setting"><span>Reduce motion<small>Stops the constant digging and shaking</small></span><input id="setCalm" type="checkbox" role="switch"></label>
+    <div class="setting"><span>Progress<small>Erases your stats and today's dig</small></span><button id="reset" class="btn small" type="button">Reset</button></div>
+    <form method="dialog"><button class="btn primary">Done</button></form>
+  </dialog>
 
   <div id="live" class="sr-only" aria-live="polite"></div>
   <script src="game.js"></script>

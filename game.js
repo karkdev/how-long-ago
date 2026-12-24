@@ -11,7 +11,8 @@
   const LINEAR_YEARS = 100;               // the slider is evenly spaced up to here...
   const LINEAR_PART = 0.4;                // ...and that stretch takes up 40% of it
   const SAVE_KEY = 'how-long-ago';
-  const DEEP = 3400;                      // height of the underground world, in screen pixels
+  const DEEP = 3400;                      // how far down 15,000 years is, in screen pixels
+  const DIG_SPEED = 40;                   // the mole never stops: pixels per second between big digs
   const DAY_MS = 86400000;
 
   // ---------------------------------------------------------------- 2 Helpers
@@ -21,7 +22,7 @@
   const years = n => `${num(n)} ${n === 1 ? 'year' : 'years'}`;
   const shortYears = n => `${num(n)} ${n === 1 ? 'yr' : 'yrs'}`;
   const wait = ms => new Promise(done => setTimeout(done, ms));
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let reducedMotion = false;              // set by applySettings()
 
   // Slider position (0 to 1) <-> years. Even steps up to 100, then each step multiplies.
   function posToYears(pos) {
@@ -59,13 +60,16 @@
   const store = load();
 
   function load() {
-    const fresh = { daily: null, stats: { played: 0, streak: 0, total: 0, lastDay: 0 }, sound: true };
+    const fresh = { daily: null, stats: { played: 0, streak: 0, total: 0, lastDay: 0 },
+      sound: true, scanlines: true, calm: null };          // calm: null follows the device's setting
     try {
       const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
       if (!saved || typeof saved !== 'object') return fresh;
       const count = n => Number.isFinite(n) && n >= 0 ? n : 0;
       for (const key in fresh.stats) fresh.stats[key] = count(saved.stats && saved.stats[key]);
       fresh.sound = saved.sound !== false;
+      fresh.scanlines = saved.scanlines !== false;
+      if (typeof saved.calm === 'boolean') fresh.calm = saved.calm;
       const d = saved.daily;
       if (d && Number.isInteger(d.day) && Array.isArray(d.results) && d.results.length <= ROUNDS &&
           d.results.every(r => r && Number.isFinite(r.guess) && Number.isFinite(r.score))) fresh.daily = d;
@@ -115,7 +119,8 @@
   // Unlimited joins events from different pairs, so it never shows an upcoming daily question.
   let recent = [];
   function randomPuzzle() {
-    const events = puzzles.flatMap((p, pair) => [
+    // Until today's daily is finished, its events stay out so their years aren't given away.
+    const events = puzzles.flatMap((p, pair) => !dailyDone() && set.includes(p) ? [] : [
       { pair, name: p.eventA, year: p.yearA, approx: p.approxA },
       { pair, name: p.eventB, year: p.yearB, approx: p.approxB },
     ]);
@@ -171,7 +176,8 @@
   const canvas = $('world');
   const ctx = canvas.getContext('2d');
   let px = 4, W = 0, H = 0, viewH = 0;
-  let sky, ground;
+  let sky;
+  let base = 0;                 // depth where this round's ruler starts (its "0 years")
 
   const mole = { y: 0, target: 0, digging: false };   // y = depth in screen pixels
   let cam = 0, shake = 0, particles = [], clouds = [];
@@ -199,6 +205,11 @@
     [0, '#5a3b46'], [0.035, '#4d3444'], [0.12, '#432f45'], [0.22, '#392b45'], [0.33, '#312843'],
     [0.45, '#29253f'], [0.58, '#212139'], [0.72, '#1a1b31'], [0.86, '#131428'],
   ];
+  // Below those, these layers repeat forever.
+  const DEEP_STRATA = ['#14232f', '#183034', '#1c2a40', '#2a2245', '#3a2240', '#43262f', '#33212f', '#201c33'];
+  const DEEP_LAYER = 0.13;
+  const layerTop = i => (i < STRATA.length ? STRATA[i][0] : 1 + (i - STRATA.length) * DEEP_LAYER) * DEEP / px;
+  const layerColor = i => rgb(i < STRATA.length ? STRATA[i][1] : DEEP_STRATA[(i - STRATA.length) % DEEP_STRATA.length]);
 
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   const hash = (x, y) => {   // steady "random" number for a pixel
@@ -258,39 +269,58 @@
       }
     });
 
-    // Ground: strata with wavy edges, speckles and buried relics. Drawn once, then scrolled.
-    const GH = Math.ceil((DEEP + viewH) / px);
-    ground = layer(W, GH);
-    c = ground.getContext('2d');
-    const image = c.createImageData(W, GH), data = image.data;
-    const colors = STRATA.map(s => rgb(s[1])), tops = STRATA.map(s => s[0] * DEEP / px);
+    chunks.clear();
+
+    clouds = Array.from({ length: 5 }, (_, i) => ({ x: hash(i, 20) * W, y: H * (.12 + hash(i, 21) * .4), w: 26 + hash(i, 22) * 40, v: 1 + hash(i, 23) * 2 }));
+    buildRuler();
+    cam = cameraGoal();
+  }
+
+  // The ground has no bottom. It is drawn in slabs when they are first needed, and old slabs are dropped.
+  // Slabs have strata with wavy edges, speckles and buried relics.
+  const CHUNK = 128, RELIC_EVERY = 32;            // in canvas rows
+  const chunks = new Map();
+  function groundChunk(index) {
+    if (chunks.has(index)) return chunks.get(index);
+    const slab = layer(W, CHUNK), c = slab.getContext('2d');
+    const image = c.createImageData(W, CHUNK), data = image.data, from = index * CHUNK;
+    let first = 0;
+    while (from > layerTop(first + 1) + 7) first++;
+    const tops = [], colors = [];
+    for (let i = first; i === first || layerTop(i - 1) < from + CHUNK + 7; i++) { tops.push(layerTop(i)); colors.push(layerColor(i)); }
     for (let x = 0; x < W; x++) {
       let i = 0;
       const wobble = Math.round(3 * Math.sin(x * .045) + 2 * Math.sin(x * .017 + 2) + 1.2 * Math.sin(x * .16));
-      for (let y = 0; y < GH; y++) {
+      for (let row = 0; row < CHUNK; row++) {
+        const y = from + row;
         while (i < tops.length - 1 && y > tops[i + 1] + wobble) i++;
         const n = hash(x, y), pebble = hash((x >> 1) + 900, y >> 1);
         let light = n < .04 ? 9 : n > .96 ? -8 : 0;
         if (pebble > .991) light = 20;
-        if (i && y - tops[i] - wobble < 2) light = 12;             // bright seam between layers
+        if (first + i && y - tops[i] - wobble < 2) light = 12;     // bright seam between layers
         if (y < 3) light = y === 0 ? 70 : 34;                      // lit surface
-        const at = (y * W + x) * 4;
+        const at = (row * W + x) * 4;
         for (let k = 0; k < 3; k++) data[at + k] = colors[i][k] + light;
         data[at + 3] = 255;
       }
     }
     c.putImageData(image, 0, 0);
-    for (let y = 26, i = 0; y < GH - 20; y += 20 + hash(i, 8) * 16, i++) {
-      const relic = RELICS[clamp(Math.floor(y / (DEEP / px) * 5 + hash(i, 9) * 2.4), 0, RELICS.length - 1)];
+    for (let row = index ? 0 : RELIC_EVERY; row < CHUNK; row += RELIC_EVERY) {
+      const i = (from + row) / RELIC_EVERY, y = row + Math.floor(hash(i, 8) * (RELIC_EVERY - 10));
+      const age = (from + y) / (DEEP / px);       // older relics lie deeper, then any kind turns up
+      const relic = RELICS[Math.min(RELICS.length - 1, Math.floor(age < 1 ? age * 5 + hash(i, 9) * 2.4 : hash(i, 9) * RELICS.length))];
       const side = i % 2 ? .5 + 14 / W : 0, room = .5 - 26 / W;
-      const base = c.getImageData(2, Math.floor(y), 1, 1).data;
-      const tone = add => `rgb(${base[0] + add},${base[1] + add},${base[2] + add})`;
+      const [r, g, b] = c.getImageData(2, y, 1, 1).data;
+      const tone = add => `rgb(${r + add},${g + add},${b + add})`;
       sprite(c, relic, (side + hash(i, 10) * room) * W + 2, y, { '#': tone(38), '+': tone(12) });
     }
-
-    clouds = Array.from({ length: 5 }, (_, i) => ({ x: hash(i, 20) * W, y: H * (.12 + hash(i, 21) * .4), w: 26 + hash(i, 22) * 40, v: 1 + hash(i, 23) * 2 }));
-    buildRuler();
-    cam = cameraGoal();
+    chunks.set(index, slab);
+    return slab;
+  }
+  function drawGround(top) {
+    const from = Math.max(0, Math.floor(top / CHUNK)), to = Math.floor((top + H) / CHUNK);
+    for (let i = from; i <= to; i++) ctx.drawImage(groundChunk(i), 0, i * CHUNK - top);
+    if (chunks.size > 16) for (const i of chunks.keys()) if (i < from - 2 || i > to + 2) chunks.delete(i);
   }
 
   function buildRuler() {
@@ -308,7 +338,7 @@
     else if (screen === 'reveal') anchor = viewH * .5;
     else if (screen === 'result') anchor = Math.max(110, (72 + $('result').firstElementChild.getBoundingClientRect().top) / 2 + 20);
     else if (screen === 'end') anchor = viewH * .3;
-    else anchor = viewH * .62;
+    else anchor = Math.min(viewH * .62, $('menu').getBoundingClientRect().top - 14);
   }
   const cameraGoal = () => mole.y - anchor;
 
@@ -318,6 +348,25 @@
     }
   }
 
+  // Between big digs the mole keeps going. Moving in whole canvas pixels keeps the scrolling steady.
+  // While guessing, the ruler sinks along with the mole, so the guess itself doesn't change.
+  let owed = 0, crumbs = 0;
+  const isDrifting = () => !reducedMotion && !mole.digging && ['round', 'reveal', 'result', 'end'].includes(document.body.dataset.screen);
+  function drift(dt) {
+    if (!isDrifting()) return;
+    owed += DIG_SPEED * dt;
+    const step = Math.floor(owed / px) * px;
+    owed -= step;
+    mole.y += step; mole.target += step; cam += step;
+    if (document.body.dataset.screen === 'round') base += step;
+    if ((crumbs += dt) > .22) { crumbs = 0; burst(1, ['#8a6470', '#ab8492']); }
+  }
+
+  // Starts a fresh ruler at the mole's current depth.
+  function rebase() {
+    base = mole.target = mole.y;
+  }
+
   let last = 0;
   function frame(now) {
     requestAnimationFrame(frame);
@@ -325,6 +374,7 @@
     last = now;
     const ease = reducedMotion ? 1 : 1 - Math.exp(-dt * 10);
 
+    drift(dt);
     if (!mole.digging) mole.y += (mole.target - mole.y) * ease;
     cam += (cameraGoal() - cam) * (mole.digging ? 1 - Math.exp(-dt * 16) : ease);
     shake = Math.max(0, shake - dt * 3);
@@ -337,12 +387,11 @@
       drawClouds(dt, surface);
       drawCamp(surface, now);
     }
-    ctx.drawImage(ground, 0, surface);
+    drawGround(top);
     drawShaft(surface, now);
     drawParticles(dt, surface);
 
-    const shift = `translateY(${-top * px}px)`;
-    $('marks').style.transform = shift;
+    $('marks').style.transform = `translateY(${(Math.round(base / px) - top) * px}px)`;
   }
 
   function drawClouds(dt, surface) {
@@ -395,7 +444,7 @@
         if (hash(2, y >> 1) > .5) ctx.fillRect(mid + 9, surface + y, 1, 1);
       }
       ctx.fillStyle = '#8a6a4a';                   // rope
-      for (let y = Math.max(0, -surface); y < depth - 10 && y + surface < H; y += 3) ctx.fillRect(mid, surface + y, 1, 2);
+      for (let y = Math.ceil(Math.max(0, -surface) / 3) * 3; y < depth - 10 && y + surface < H; y += 3) ctx.fillRect(mid, surface + y, 1, 2);
     }
     // Lantern light in hard-edged rings
     const flicker = reducedMotion ? 0 : Math.sin(now / 140);
@@ -407,7 +456,8 @@
         ctx.fillRect(mid - half, feet - 6 + y, half * 2, 1);
       }
     });
-    const bob = mole.digging ? Math.floor(now / 60) % 2 : reducedMotion ? 0 : Math.floor(now / 520) % 2;
+    const drifting = isDrifting();
+    const bob = mole.digging ? Math.floor(now / 60) % 2 : drifting ? Math.floor(now / 150) % 2 : reducedMotion ? 0 : Math.floor(now / 520) % 2;
     sprite(ctx, SPRITES.mole, mid - 7, feet - 11 + (mole.digging ? bob * 2 - 1 : -bob), SPRITE_COLORS);
   }
 
@@ -452,24 +502,46 @@
 
   function show(screen) {
     document.body.dataset.screen = screen;
-    document.body.classList.toggle('is-unlimited', mode === 'unlimited');
-    $('quit').hidden = mode !== 'unlimited' || !['round', 'result'].includes(screen);
+    $('quit').hidden = !['round', 'result'].includes(screen);
     measureAnchor();
   }
+
+  // Why Unlimited can't be played right now, or '' if it can. Open to everyone for now.
+  // A paywall check would go here, returning the text to show on the locked button.
+  const unlimitedLock = () => '';
 
   function goHome() {
     mode = 'daily';
     day = today();
     set = puzzlesForDay(day);
-    if (dailyDone()) return showEnd();
-    const { stats } = store;
-    $('homeDay').textContent = `Dig #${day}`;
-    $('homeStreak').textContent = liveStreak() ? `Streak ${liveStreak()}` : '';
-    $('homeStreak').hidden = !stats.played;
-    $('start').textContent = dailyResults().length ? 'Keep digging' : 'Start digging';
+    const results = dailyResults(), done = dailyDone(), streak = liveStreak();
+    $('startLabel').textContent = done ? "Today's result" : results.length ? 'Continue daily dig' : 'Daily dig';
+    $('startNote').innerHTML = done ? `${sum(results.map(r => r.score))}/500 · next dig in <span class="countdown"></span>`
+      : results.length ? `Round ${results.length + 1} of ${ROUNDS}`
+      : `Dig #${day} · ${streak ? `Streak ${streak}` : `${ROUNDS} rounds`}`;
     $('start').disabled = false;
-    mole.target = 0;
+    $('unlimitedNote').textContent = unlimitedLock() || 'Random rounds, no end';
+    $('homeUnlimited').disabled = Boolean(unlimitedLock());
+    $('start').classList.toggle('primary', !done);       // gold marks what to play next
+    $('homeUnlimited').classList.toggle('primary', done);
+    $('guessLine').hidden = $('realLine').hidden = true;
+    base = mole.target = 0;
+    paintStats();
+    tickCountdown();
     show('home');
+  }
+
+  function startUnlimited() {
+    if (unlimitedLock()) return;
+    beep(330, .08);
+    mode = 'unlimited'; run = []; recent = [];
+    startRound();
+  }
+
+  function paintStats() {
+    const { played, total } = store.stats;
+    const values = { played, streak: liveStreak(), average: played ? Math.round(total / played) : 0 };
+    for (const el of document.querySelectorAll('[data-stat]')) el.textContent = values[el.dataset.stat];
   }
 
   // A streak only counts if you played today or yesterday.
@@ -494,7 +566,7 @@
     puzzle = mode === 'daily' ? set[number - 1] : randomPuzzle();
     guess = 0; touched = false; busy = false; skip = false;
     $('guessLine').hidden = $('realLine').hidden = true;
-    mole.target = 0;
+    rebase();                           // carry on down from wherever the last round ended
     updateHud();
     if (mode === 'daily') $('tiles').children[number - 1].classList.add('now');
     $('hudRound').textContent = mode === 'daily' ? `${number} of ${ROUNDS}` : `Round ${number}`;
@@ -517,7 +589,7 @@
     touched = true;
     if (!fromSlider) $('slider').value = Math.round(yearsToPos(guess) * 1000);
     $('lock').disabled = false;
-    mole.target = yearsToPos(guess) * DEEP;
+    mole.target = base + yearsToPos(guess) * DEEP;
     paintGuess();
   }
 
@@ -543,16 +615,17 @@
     record(score);                      // saved right away, so a refresh can't undo a guess
     beep(240, .1, 'square', .05, 0, 480);
 
-    placeLine('guessLine', guess, `You: ${years(guess)}`);
+    // Fade the ruler out, restart it at the mole, then dig down past fresh ground to the real gap
     show('reveal');
-    await travel(0, 550);
-    if (!skip && !reducedMotion) await wait(220);
-
-    // Dig down to the real gap
-    const goal = yearsToPos(real) * DEEP;
+    $('marks').classList.add('moving');
+    if (!reducedMotion) await wait(320);
+    rebase();
+    placeLine('guessLine', guess, `You: ${years(guess)}`);
+    $('marks').classList.remove('moving');
+    const goal = base + yearsToPos(real) * DEEP;
     let lastThud = 0;
     await travel(goal, 700 + 1700 * yearsToPos(real), () => {
-      const depth = mole.y / DEEP;
+      const depth = (mole.y - base) / DEEP;
       $('hudDepth').textContent = shortYears(Math.round(posToYears(depth)));
       if (performance.now() - lastThud > 90 && !skip) {
         lastThud = performance.now();
@@ -645,15 +718,12 @@
   function showEnd() {
     mode = 'daily';
     const results = dailyResults(), scores = results.map(r => r.score), total = sum(scores);
-    const { stats } = store;
     $('guessLine').hidden = $('realLine').hidden = true;
     $('endTitle').textContent = `How Long Ago? #${day}`;
     countUp($('endScore').firstElementChild, total);
     $('endTiles').innerHTML = scores.map((s, i) => `<i class="tile ${rating(s)}" style="animation-delay:${i * 90}ms"></i>`).join('');
     $('endTiles').setAttribute('aria-label', `Round scores: ${scores.join(', ')}`);
-    $('statPlayed').textContent = stats.played;
-    $('statStreak').textContent = liveStreak();
-    $('statAverage').textContent = stats.played ? Math.round(stats.total / stats.played) : 0;
+    paintStats();
     $('recap').replaceChildren(...results.map((r, i) => {
       const li = document.createElement('li');
       li.innerHTML = `<i class="tile ${rating(r.score)}"></i><div><span></span><small></small></div><b>${r.score}</b>`;
@@ -663,7 +733,6 @@
     }));
     $('shareText').hidden = true;
     $('share').textContent = 'Share';
-    mole.target = 0;
     tickCountdown();
     show('end');
     $('end').firstElementChild.scrollTop = 0;
@@ -699,12 +768,13 @@
     const now = new Date();
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     const s = Math.max(0, Math.floor((midnight - now) / 1000));
-    $('countdown').textContent = [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+    const text = [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+    for (const el of document.querySelectorAll('.countdown')) el.textContent = text;
   }
 
   function everySecond() {
     const screen = document.body.dataset.screen;
-    if (screen === 'end') tickCountdown();
+    if (screen === 'end' || screen === 'home') tickCountdown();
     if ((screen === 'end' || screen === 'home') && puzzles.length && today() !== day) goHome();   // a new day began
   }
 
@@ -733,7 +803,10 @@
   }
 
   function wireUp() {
-    $('start').onclick = () => { beep(330, .08); startRound(); };
+    $('start').onclick = () => { beep(330, .08); if (dailyDone()) showEnd(); else startRound(); };
+    $('homeUnlimited').onclick = $('unlimited').onclick = startUnlimited;
+    $('quit').onclick = $('toMenu').onclick = () => { beep(330, .06); goHome(); };
+    wireBoxes();
     $('slider').oninput = e => {
       const raw = posToYears(e.target.value / 1000), step = stepFor(raw);
       setGuess(Math.round(raw / step) * step, true);
@@ -756,9 +829,7 @@
     $('lock').onclick = lockIn;
     $('next').onclick = next;
     $('share').onclick = share;
-    $('unlimited').onclick = () => { mode = 'unlimited'; run = []; recent = []; startRound(); };
-    $('quit').onclick = goHome;
-    $('mute').onclick = () => { store.sound = !store.sound; save(); paintMute(); beep(660, .06); };
+    $('mute').onclick = () => changeSetting('sound', !store.sound);
     addEventListener('pointerdown', () => { if (document.body.dataset.screen === 'reveal') skip = true; });
 
     let timer;
@@ -768,16 +839,59 @@
     });
     setInterval(everySecond, 1000);
   }
-  const paintMute = () => {
+
+  // Settings are saved next to the stats and take effect straight away.
+  function applySettings() {
+    reducedMotion = store.calm ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.body.classList.toggle('calm', reducedMotion);
+    document.body.classList.toggle('no-scanlines', !store.scanlines);
     $('mute').setAttribute('aria-pressed', store.sound);
-  };
+    $('setSound').checked = store.sound;
+    $('setScanlines').checked = store.scanlines;
+    $('setCalm').checked = reducedMotion;
+  }
+  function changeSetting(name, value) {
+    store[name] = value;
+    save();
+    applySettings();
+    beep(660, .06);
+  }
+
+  function wireBoxes() {
+    for (const button of document.querySelectorAll('[data-opens]')) {
+      button.onclick = () => { beep(330, .06); $(button.dataset.opens).showModal(); };
+    }
+    for (const box of document.querySelectorAll('dialog')) {
+      box.onclick = e => {                       // a click outside the box closes it
+        const r = box.getBoundingClientRect();
+        if (e.target === box && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) box.close();
+      };
+    }
+    $('setSound').onchange = e => changeSetting('sound', e.target.checked);
+    $('setScanlines').onchange = e => changeSetting('scanlines', e.target.checked);
+    $('setCalm').onchange = e => changeSetting('calm', e.target.checked);
+
+    // Reset needs a second press, because it can't be undone.
+    let sure = false;
+    const relax = () => { sure = false; $('reset').textContent = 'Reset'; };
+    $('settingsBox').addEventListener('close', relax);
+    $('reset').onclick = () => {
+      if (!sure) { sure = true; $('reset').textContent = 'Erase it all?'; return; }
+      store.daily = null;
+      store.stats = { played: 0, streak: 0, total: 0, lastDay: 0 };
+      save();
+      relax();
+      $('reset').textContent = 'Erased';
+      if (puzzles.length) goHome();
+    };
+  }
 
   async function init() {
     $('ticks').innerHTML = [0, 50, 100, 1000, 10000].map(y => {
       const pos = yearsToPos(y);
       return `<span style="left:calc(${pos * 100}% + ${14 - pos * 28}px)">${num(y)}</span>`;
     }).join('');
-    paintMute();
+    applySettings();
     viewH = innerHeight;
     show('home');
     buildWorld();
@@ -790,6 +904,7 @@
     } catch (error) {
       console.error(error);
       puzzles = [];
+      $('startNote').textContent = $('unlimitedNote').textContent = 'Not available';
       $('message').textContent = "Today's puzzle didn't load. Check your connection and refresh the page.";
       $('message').hidden = false;
     }
