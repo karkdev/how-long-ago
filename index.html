@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>How Long Ago?</title>
+  <meta name="description" content="A daily history game. Two events, one question: how many years apart?">
+  <meta name="theme-color" content="#14122b">
+  <meta property="og:title" content="How Long Ago?">
+  <meta property="og:description" content="A daily history game. Two events, one question: how many years apart?">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2314122b' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23ffc13b' d='M1 1h6v1H1zM2 2h4v1H2zM3 3h2v2H3zM2 5h4v1H2zM1 6h6v1H1z'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/VT323.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="loading">
+
+  <!-- The pixel world: a canvas for the art, plus text labels that scroll with it -->
+  <canvas id="world" aria-hidden="true"></canvas>
+  <div id="marks" aria-hidden="true">
+    <div id="ruler"></div>
+    <div id="guessLine" class="line" hidden><span></span></div>
+    <div id="realLine" class="line real" hidden><span></span></div>
+  </div>
+  <div id="scanlines" aria-hidden="true"></div>
+
+  <button id="quit" class="icon-btn" aria-label="End unlimited run" hidden>
+    <svg viewBox="0 0 9 9" aria-hidden="true"><path d="M1 1h2v1h1v1h1V2h1V1h2v2H7v1H6v1h1v1h1v2H6V7H5V6H4v1H3v1H1V6h1V5h1V4H2V3H1z"/></svg>
+  </button>
+  <button id="mute" class="icon-btn" aria-label="Sound" aria-pressed="true">
+    <svg viewBox="0 0 11 9" aria-hidden="true"><path d="M1 3h2V2h1V1h1v7H4V7H3V6H1z"/><path class="waves" d="M7 3h1v3H7zM9 2h1v5H9z"/></svg>
+  </button>
+
+  <header id="hud">
+    <div class="hud-box">
+      <span class="label">Depth</span>
+      <output id="hudDepth">0 yrs</output>
+    </div>
+    <div class="hud-mid">
+      <div id="tiles" aria-hidden="true"></div>
+      <span id="hudRound" class="label"></span>
+    </div>
+    <div class="hud-box right">
+      <span id="hudScoreLabel" class="label">Score</span>
+      <output id="hudScore">0</output>
+    </div>
+  </header>
+
+  <main>
+    <!-- Home -->
+    <section id="home" class="screen">
+      <div class="title-block">
+        <h1>How Long<br>Ago?</h1>
+        <p class="subtitle">The daily dig</p>
+        <p class="tagline">Two events. How many years apart?</p>
+      </div>
+      <div class="home-actions">
+        <p id="message" class="message" hidden></p>
+        <button id="start" class="btn primary big" disabled>Start digging</button>
+        <div class="home-row">
+          <span id="homeDay" class="label"></span>
+          <span id="homeStreak" class="label"></span>
+        </div>
+        <details>
+          <summary>How to play</summary>
+          <ul>
+            <li>You get 5 rounds a day. Everyone gets the same 5.</li>
+            <li>Drag the slider to guess how many years separate the two events. Zero is a real answer.</li>
+            <li>The closer you are, the more you score, up to 100 points a round. Being 10 years off matters a lot for a 20-year gap and very little for a 2,000-year one.</li>
+          </ul>
+        </details>
+      </div>
+    </section>
+
+    <!-- A round: the question on top, the slider at the bottom -->
+    <section id="round" class="screen">
+      <div id="prompt" class="panel">
+        <p id="promptLabel" class="label accent"></p>
+        <h2 id="eventA"></h2>
+        <p class="versus"><span>how many years apart?</span></p>
+        <h2 id="eventB"></h2>
+      </div>
+      <div id="dock">
+        <div class="guess-row">
+          <button id="minus" class="step" aria-label="Fewer years">&minus;</button>
+          <output id="guess" for="slider"></output>
+          <button id="plus" class="step" aria-label="More years">+</button>
+        </div>
+        <div class="slider-wrap">
+          <input id="slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Years apart">
+          <div id="ticks" aria-hidden="true"></div>
+        </div>
+        <button id="lock" class="btn primary" disabled>Lock in</button>
+      </div>
+    </section>
+
+    <!-- The answer -->
+    <section id="result" class="screen">
+      <div class="panel">
+        <div class="result-top">
+          <div>
+            <p class="label">Real gap</p>
+            <p id="realGap"></p>
+          </div>
+          <div class="points">
+            <p id="points"></p>
+            <p id="verdict" class="label"></p>
+          </div>
+        </div>
+        <div id="timeline">
+          <div class="span" id="realSpan">
+            <div class="bar"></div>
+            <div class="ends">
+              <p><b id="oldYear"></b><span id="oldName"></span></p>
+              <p><b id="newYear"></b><span id="newName"></span></p>
+            </div>
+          </div>
+          <div class="guess-track"><div id="guessBar" class="bar"></div></div>
+          <p id="guessNote"></p>
+        </div>
+        <div class="fact">
+          <p id="factLabel" class="label accent">Fun fact</p>
+          <p id="fact"></p>
+        </div>
+        <button id="next" class="btn primary"></button>
+      </div>
+    </section>
+
+    <!-- End of the daily -->
+    <section id="end" class="screen">
+      <div class="panel">
+        <p id="endTitle" class="label accent"></p>
+        <p id="endScore"><b></b><span>/500</span></p>
+        <div id="endTiles" role="img"></div>
+        <button id="share" class="btn primary">Share</button>
+        <textarea id="shareText" readonly rows="2" aria-label="Result to copy" hidden></textarea>
+        <dl id="stats">
+          <div><dt>Played</dt><dd id="statPlayed"></dd></div>
+          <div><dt>Streak</dt><dd id="statStreak"></dd></div>
+          <div><dt>Average</dt><dd id="statAverage"></dd></div>
+        </dl>
+        <button id="unlimited" class="btn">Play unlimited</button>
+        <p class="label center">Next dig in <span id="countdown"></span></p>
+        <ol id="recap"></ol>
+      </div>
+    </section>
+  </main>
+
+  <div id="live" class="sr-only" aria-live="polite"></div>
+  <script src="game.js"></script>
+</body>
+</html>
